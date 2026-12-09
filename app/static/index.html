@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Explainable Firewall Anomalies · Analista de SOC</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 2L4 5v6c0 5.55 3.84 10.74 8 12 4.16-1.26 8-6.45 8-12V5l-8-3z"/>
+          <path d="M9 12l2 2 4-4"/>
+        </svg>
+      </div>
+      <div>
+        <h1>Explainable Firewall Anomalies</h1>
+        <p class="subtitle">Random Forest (pfSense L3/L4) + Analista de SOC Local (Ollama)</p>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <div id="rfStatusPill" class="status-pill loading">
+        <span class="dot"></span>
+        <span>Carregando RF...</span>
+      </div>
+      <div id="ollamaStatusPill" class="status-pill loading">
+        <span class="dot"></span>
+        <span>Verificando Ollama...</span>
+      </div>
+      <select id="ollamaModelSelect" class="model-select" title="Modelo Ollama para explicação SOC">
+        <option value="llama3.1:8b">llama3.1:8b</option>
+      </select>
+      <button id="openSkillBtn" class="btn btn-ghost" type="button">
+        Ver Skill SOC (.md)
+      </button>
+    </div>
+  </header>
+
+  <div id="schemaNoticeBanner" class="schema-banner hidden">
+    <div class="schema-banner-icon">!</div>
+    <div id="schemaNoticeText"></div>
+  </div>
+
+  <main class="workspace">
+    <!-- LEFT COLUMN: 3 COLLAPSIBLE INPUT BOXES + EXTERNAL ACTION BAR -->
+    <section class="panel-column left-col">
+
+      <!-- BOX 1: RAW MULTI-LINE LOGS -->
+      <div class="card accordion-card open" id="accRawLogs" data-accordion>
+        <button class="accordion-trigger" type="button" aria-expanded="true">
+          <div class="accordion-title-wrap">
+            <span class="accordion-num">1</span>
+            <div>
+              <h2>Logs Brutos do pfSense (1 ou Múltiplas Linhas)</h2>
+              <p class="card-desc">Cole uma linha ou um lote inteiro (ex.: DoS, Port Scan) para extrair e analisar.</p>
+            </div>
+          </div>
+          <div class="accordion-right">
+            <span id="rawLineCountBadge" class="mini-badge">0 linhas</span>
+            <span class="chevron" aria-hidden="true">▾</span>
+          </div>
+        </button>
+
+        <div class="accordion-body">
+          <textarea
+            id="rawLogInput"
+            class="raw-log-textarea"
+            rows="6"
+            placeholder="Cole 1 ou mais linhas do pfSense filterlog (uma por linha)...&#10;Ex.: Oct 14 07:12:01 pfSense filterlog[35237]: 1,80,,1789790564,em0,match,block,in,4,0x0,,64,10411,0,DF,6,tcp,60,192.168.0.200,192.168.0.105,41001,80,0,S,..."
+          ></textarea>
+          <div class="row-actions">
+            <button id="parseLogBtn" class="btn btn-secondary" type="button">Extrair Features</button>
+            <button id="clearRawLogBtn" class="btn btn-ghost btn-sm" type="button">Limpar</button>
+            <span id="parseStatusMsg" class="inline-msg"></span>
+          </div>
+
+          <!-- Expanded Blue Highlighted Network Features -->
+          <div id="blueHighlightsSection" class="blue-highlights-section hidden">
+            <div class="blue-highlights-header">
+              <span>Features &amp; Telemetria Extraídas do Log</span>
+              <span id="skippedLinesBadge" class="warn-chip hidden"></span>
+            </div>
+            <div id="extractedMetadataBox" class="blue-highlights-grid"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- BOX 2: MULTI-LINE PRESETS & DATASET SAMPLER -->
+      <div class="card accordion-card" id="accPresets" data-accordion>
+        <button class="accordion-trigger" type="button" aria-expanded="false">
+          <div class="accordion-title-wrap">
+            <span class="accordion-num">2</span>
+            <div>
+              <h2>Exemplos Prontos (Multi-Linha / DoS) &amp; Dataset</h2>
+              <p class="card-desc">Carregue cenários completos (SYN Flood, Port Scan, ICMP, Lote Misto) ou sorteie do CSV.</p>
+            </div>
+          </div>
+          <div class="accordion-right">
+            <span class="mini-badge">6 cenários</span>
+            <span class="chevron" aria-hidden="true">▾</span>
+          </div>
+        </button>
+
+        <div class="accordion-body">
+          <div id="presetsContainer" class="preset-grid"></div>
+          <div class="dataset-sampler">
+            <span class="sampler-label">Sortear 1 linha de <code>full_logs_dataset.csv</code> (Teste Unitário):</span>
+            <div class="sampler-buttons">
+              <button class="btn btn-outline-danger btn-sm" type="button" data-sample="1">Anomalia Real</button>
+              <button class="btn btn-outline-success btn-sm" type="button" data-sample="0">Legítimo Real</button>
+              <button class="btn btn-ghost btn-sm" type="button" data-sample="any">Aleatório</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- BOX 3: UNIT TEST (SINGLE LINE MANUAL FEATURES) -->
+      <div class="card accordion-card" id="accUnitTest" data-accordion>
+        <button class="accordion-trigger" type="button" aria-expanded="false">
+          <div class="accordion-title-wrap">
+            <span class="accordion-num">3</span>
+            <div>
+              <h2>Teste Unitário (1 Linha · Features <code>third_run.py</code>)</h2>
+              <p class="card-desc">Simule manualmente um pacote isolado editando as 7 features L3/L4.</p>
+            </div>
+          </div>
+          <div class="accordion-right">
+            <span id="unitSummaryBadge" class="mini-badge">TCP:443</span>
+            <span class="chevron" aria-hidden="true">▾</span>
+          </div>
+        </button>
+
+        <div class="accordion-body">
+          <div class="unit-header-row">
+            <span id="groundTruthBadge" class="gt-badge hidden"></span>
+          </div>
+          <form id="featureForm" class="feature-form">
+            <div class="form-grid">
+              <!-- Dynamic Action Field (only shown if a legacy .joblib requires action) -->
+              <div id="actionFieldGroup" class="form-field field-highlight hidden">
+                <label for="feat_action">
+                  action <span class="tag-compat">compat. modelo</span>
+                </label>
+                <select id="feat_action" name="action">
+                  <option value="pass">pass (permitido)</option>
+                  <option value="block">block (bloqueado)</option>
+                </select>
+                <small>Presente no <code>.joblib</code> carregado</small>
+              </div>
+
+              <div class="form-field">
+                <label for="feat_direction">direction</label>
+                <select id="feat_direction" name="direction" required>
+                  <option value="in">in (entrada)</option>
+                  <option value="out">out (saída)</option>
+                </select>
+                <small>Direção na interface</small>
+              </div>
+
+              <div class="form-field">
+                <label for="feat_protocol">protocol</label>
+                <select id="feat_protocol" name="protocol" required>
+                  <option value="tcp">tcp</option>
+                  <option value="udp">udp</option>
+                  <option value="icmp">icmp</option>
+                  <option value="igmp">igmp</option>
+                </select>
+                <small>Protocolo IPv4</small>
+              </div>
+
+              <div class="form-field">
+                <label for="feat_dst_port">dst_port</label>
+                <input id="feat_dst_port" name="dst_port" type="number" min="0" max="65535" value="443" required />
+                <small>Porta destino (0 p/ ICMP/IGMP)</small>
+              </div>
+
+              <div class="form-field">
+                <label for="feat_tcp_flags">tcp_flags</label>
+                <select id="feat_tcp_flags" name="tcp_flags" required>
+                  <option value="S">S (SYN)</option>
+                  <option value="SA">SA (SYN-ACK)</option>
+                  <option value="A">A (ACK)</option>
+                  <option value="PA">PA (PSH-ACK)</option>
+                  <option value="FA">FA (FIN-ACK)</option>
+                  <option value="FPA">FPA (FIN-PSH-ACK)</option>
+                  <option value="R">R (RST)</option>
+                  <option value="RA">RA (RST-ACK)</option>
+                  <option value="none">none (UDP/ICMP/IGMP)</option>
+                </select>
+                <small>Flags do segmento TCP</small>
+              </div>
+
+              <div class="form-field">
+                <label for="feat_ttl">ttl</label>
+                <input id="feat_ttl" name="ttl" type="number" min="0" max="255" value="64" required />
+                <small>Time To Live (0–255)</small>
+              </div>
+
+              <div class="form-field">
+                <label for="feat_length">length</label>
+                <input id="feat_length" name="length" type="number" min="0" max="65535" value="60" required />
+                <small>Tamanho pacote IPv4 (bytes)</small>
+              </div>
+
+              <div class="form-field">
+                <label for="feat_data_length">data_length</label>
+                <input id="feat_data_length" name="data_length" type="number" min="0" max="65535" value="0" required />
+                <small>Tamanho payload útil (bytes)</small>
+              </div>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- ALWAYS-VISIBLE EXTERNAL ACTION BAR (OUTSIDE ALL 3 COLLAPSIBLE BOXES) -->
+      <div class="card action-bar-card">
+        <div class="mode-selector-row">
+          <span class="mode-label">Fonte ativa para análise:</span>
+          <div class="mode-toggle" role="group" aria-label="Modo de entrada">
+            <button id="modeBatchBtn" class="mode-pill active" type="button" data-input-mode="raw">
+              Logs Brutos (<span id="modeRawCount">0</span>)
+            </button>
+            <button id="modeUnitBtn" class="mode-pill" type="button" data-input-mode="unit">
+              Teste Unitário (1 linha)
+            </button>
+          </div>
+        </div>
+
+        <div class="submit-actions">
+          <button id="analyzeFullBtn" class="btn btn-primary btn-lg" type="button">
+            Classificar + Explicar com Analyst LLM
+          </button>
+          <button id="predictOnlyBtn" class="btn btn-secondary" type="button">
+            Apenas RF
+          </button>
+          <button id="stopStreamBtn" class="btn btn-danger hidden" type="button">
+            Parar
+          </button>
+        </div>
+      </div>
+
+      <!-- COLLAPSIBLE SESSION HISTORY -->
+      <div class="card accordion-card" id="accHistory" data-accordion>
+        <button class="accordion-trigger" type="button" aria-expanded="false">
+          <div class="accordion-title-wrap">
+            <div>
+              <h2>Histórico da Sessão</h2>
+            </div>
+          </div>
+          <div class="accordion-right">
+            <span id="historyCountBadge" class="mini-badge">0</span>
+            <span class="chevron" aria-hidden="true">▾</span>
+          </div>
+        </button>
+        <div class="accordion-body">
+          <div class="history-toolbar">
+            <span class="card-desc">Clique em uma análise anterior para revisar.</span>
+            <button id="clearHistoryBtn" class="btn btn-ghost btn-sm" type="button">Limpar</button>
+          </div>
+          <div id="historyList" class="history-list">
+            <p class="empty-hint">Nenhuma análise realizada nesta sessão.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT COLUMN: RF VERDICT, BATCH TABLE, XAI BREAKDOWN & LLM SOC REPORT -->
+    <section class="panel-column right-col">
+      <!-- Empty Welcome State -->
+      <div id="emptyStateCard" class="card empty-state">
+        <div class="empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.6">
+            <circle cx="11" cy="11" r="8"/>
+            <path d="M21 21l-4.35-4.35"/>
+            <path d="M11 8v6M8 11h6"/>
+          </svg>
+        </div>
+        <h2>Pronto para Análise de Logs pfSense</h2>
+        <p>
+          Cole <strong>1 ou várias linhas de log</strong> na janela 1, escolha um cenário multi-linha (como <strong>DoS SYN Flood</strong> ou <strong>Port Scan</strong>) na janela 2, ou faça um <strong>teste unitário</strong> na janela 3 — e clique em <strong>Classificar + Explicar com Analyst LLM</strong>.
+        </p>
+        <div class="pipeline-pills">
+          <span>1. Logs Brutos ou Unitário</span>
+          <span class="arrow">→</span>
+          <span id="pipelineRfPill">2. Random Forest</span>
+          <span class="arrow">→</span>
+          <span>3. Sinais de Rede (XAI)</span>
+          <span class="arrow">→</span>
+          <span>4. Analyst LLM (<code>llama3.1:8b</code>)</span>
+        </div>
+      </div>
+
+      <!-- Results Area -->
+      <div id="resultsContainer" class="results-stack hidden">
+        <!-- RF Classification Verdict Card -->
+        <div id="verdictCard" class="card verdict-card">
+          <div class="verdict-top">
+            <div>
+              <span class="verdict-eyebrow">VEREDITO DO RANDOM FOREST</span>
+              <h2 id="verdictLabel" class="verdict-title">—</h2>
+            </div>
+            <div class="verdict-badges">
+              <span id="severityBadge" class="severity-badge">—</span>
+              <span id="rfLatencyBadge" class="meta-badge">— ms</span>
+            </div>
+          </div>
+
+          <div class="prob-section">
+            <div class="prob-labels">
+              <span id="probBarCaption">Probabilidade de Anomalia</span>
+              <strong id="anomalyProbText">0.00%</strong>
+            </div>
+            <div class="prob-track">
+              <div id="anomalyProbBar" class="prob-fill" style="width: 0%"></div>
+              <div class="prob-threshold" title="Limiar de decisão (50%)"></div>
+            </div>
+            <div class="verdict-stats">
+              <div class="stat-item">
+                <span id="stat1Label" class="stat-label">Consenso RF</span>
+                <strong id="treeVotesText">—</strong>
+              </div>
+              <div class="stat-item">
+                <span id="stat2Label" class="stat-label">Prob. Legítimo</span>
+                <strong id="legitProbText">—</strong>
+              </div>
+              <div class="stat-item">
+                <span id="stat3Label" class="stat-label">Modo</span>
+                <strong id="baseValueText">—</strong>
+              </div>
+              <div class="stat-item">
+                <span class="stat-label">Modelo</span>
+                <strong id="modelFileText">—</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Per-Line Batch Classification Breakdown (visible only for multi-line batches) -->
+        <div id="batchLinesCard" class="card hidden">
+          <div class="card-header">
+            <div>
+              <h2>Detalhamento por Linha do Lote</h2>
+              <p id="batchLinesSubtitle" class="card-desc">Classificação individual do Random Forest para cada pacote IPv4 do lote.</p>
+            </div>
+          </div>
+          <div class="batch-table-wrap">
+            <table class="rules-table batch-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Horário</th>
+                  <th>Origem → Destino</th>
+                  <th>Dir / Proto / Flags</th>
+                  <th>Len / Payload</th>
+                  <th>Veredito RF</th>
+                  <th>Prob.</th>
+                </tr>
+              </thead>
+              <tbody id="batchLinesBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Local XAI Contributions Card -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Sinais de Rede que Pesaram na Decisão (XAI)</h2>
+              <p class="card-desc">
+                Contribuição de cada atributo L3/L4:
+                <span class="legend-anom">+ sinal de Anomalia</span> ·
+                <span class="legend-legit">− sinal de Normalidade</span>
+              </p>
+            </div>
+            <div class="tab-group">
+              <button class="tab-btn active" type="button" data-xai-tab="contribs">Atributos</button>
+              <button class="tab-btn" type="button" data-xai-tab="rules">Detalhes RF</button>
+              <button class="tab-btn" type="button" data-xai-tab="prompt">Prompt LLM</button>
+            </div>
+          </div>
+
+          <div id="xaiTabContribs" class="xai-panel">
+            <div id="contributionsChart" class="contrib-chart"></div>
+          </div>
+
+          <div id="xaiTabRules" class="xai-panel hidden">
+            <table class="rules-table">
+              <thead>
+                <tr>
+                  <th>Condição Interna</th>
+                  <th>Feature</th>
+                  <th>Frequência</th>
+                  <th>Impacto Médio</th>
+                </tr>
+              </thead>
+              <tbody id="rulesTableBody"></tbody>
+            </table>
+          </div>
+
+          <div id="xaiTabPrompt" class="xai-panel hidden">
+            <pre id="promptPreviewCode" class="code-preview"></pre>
+          </div>
+        </div>
+
+        <!-- Local LLM SOC Analyst Report Card -->
+        <div class="card llm-card">
+          <div class="card-header">
+            <div>
+              <h2>Parecer do Analista de SOC (Analyst LLM)</h2>
+              <p id="llmSubtitle" class="card-desc">Aguardando análise...</p>
+            </div>
+            <div class="llm-header-actions">
+              <span id="llmTimingBadge" class="meta-badge hidden">—</span>
+              <button id="copyReportBtn" class="btn btn-ghost btn-sm" type="button">Copiar Parecer</button>
+            </div>
+          </div>
+
+          <div id="llmErrorBox" class="error-box hidden"></div>
+          <div id="llmOutput" class="markdown-body">
+            <p class="empty-hint">Clique em "Classificar + Explicar com Analyst LLM" para gerar o parecer focado em segurança de redes.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Skill Viewer Modal -->
+  <div id="skillModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="skillModalTitle">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div>
+          <h2 id="skillModalTitle">Skill do Analista de SOC (<code>skills/soc_analyst_skill.md</code>)</h2>
+          <p class="card-desc">Carregada dinamicamente como <code>system prompt</code> para guiar o <code>llama3.1:8b</code> sem fine-tuning.</p>
+        </div>
+        <button id="closeSkillBtn" class="btn btn-ghost" type="button">Fechar</button>
+      </div>
+      <div class="modal-body">
+        <pre id="skillMarkdownViewer" class="skill-viewer">Carregando...</pre>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

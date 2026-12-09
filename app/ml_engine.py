@@ -477,6 +477,10 @@ class FirewallMLEngine:
             raise FileNotFoundError(f"Modelo Random Forest não encontrado em: {self.model_path}")
 
         self.model = joblib.load(self.model_path)
+        # Inference runs on 1 to a few dozen rows per request: using n_jobs=1 avoids
+        # joblib worker dispatch overhead and suppresses sklearn 1.9's parallel UserWarning.
+        if hasattr(self.model, "n_jobs"):
+            self.model.n_jobs = 1
         self.feature_names_in: list[str] = list(getattr(self.model, "feature_names_in_", []))
         self.uses_action: bool = any(f.startswith("action_") for f in self.feature_names_in)
         self.n_estimators: int = int(getattr(self.model, "n_estimators", len(self.model.estimators_)))
@@ -668,7 +672,7 @@ class FirewallMLEngine:
 
         df_encoded = self.encode_single(normalized)
         proba = self.model.predict_proba(df_encoded)[0]
-        pred_class = int(self.model.predict(df_encoded)[0])
+        pred_class = int(self.model.classes_[int(np.argmax(proba))])
 
         legit_prob = float(proba[0])
         anomaly_prob = float(proba[1])
